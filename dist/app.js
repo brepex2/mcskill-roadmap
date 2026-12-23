@@ -16,7 +16,7 @@ function normalize(raw){
 try{const raw=localStorage.getItem(KEY);if(raw)state=normalize(JSON.parse(raw));}catch(e){storageOK=false;}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(state));storageOK=true;$("#save-state").innerHTML="<i></i> Сохранено локально";}catch(e){storageOK=false;$("#save-state").textContent="Не удалось сохранить — сделай копию";}};
 if(!storageOK)$("#save-state").textContent="Проверь локальное сохранение";
-const allTasks=stages.flatMap(stage=>stage.groups.flatMap((g,gi)=>g[1].map((t,ti)=>({id:stage.id+"-"+gi+"-"+ti,stage:stage.id,title:t[0],desc:t[1],group:g[0]}))));
+const allTasks=stages.flatMap(stage=>stage.groups.flatMap((g,gi)=>g[1].map(([title,desc,key],ti)=>({id:`${stage.id}-${gi}-${key??ti}`,stage:stage.id,title,desc,group:g[0]}))));
 const tasksOf=id=>allTasks.filter(t=>t.stage===id), completed=id=>state.done[id]===true, stageStats=id=>{let ts=tasksOf(id),n=ts.filter(t=>completed(t.id)).length;return {n,total:ts.length,p:Math.round(n/ts.length*100)}};
 const armor=[{label:"Шлем",task:"quantum-0-1",symbol:"▣",key:"helmet"},{label:"Нагрудник",task:"quantum-0-0",symbol:"◆",key:"chest"},{label:"Поножи",task:"quantum-0-2",symbol:"Ⅱ",key:"legs"},{label:"Ботинки",task:"quantum-0-3",symbol:"▰",key:"boots"}];
 const firstIncomplete=()=>stages.find(s=>stageStats(s.id).p!==100)||stages.at(-1);
@@ -31,7 +31,12 @@ function renderStats(){
  $("#side-count").textContent=stages.length;
  $("#stage-list").innerHTML=stages.map((s,i)=>{let {p,n,total}=stageStats(s.id);return '<button class="stage-nav '+(state.stage===s.id?"current ":"")+(p===100?"complete":"")+'" data-stage="'+s.id+'" '+(state.stage===s.id?'aria-current="step"':'')+'><span class="stage-symbol">'+(p===100?"✓":s.icon)+'</span><span class="stage-nav-text"><span class="stage-nav-title">'+(i+1)+'. '+esc(s.name)+'</span><span class="stage-nav-meta">'+n+' / '+total+' задач</span></span><span class="stage-percent">'+p+'%</span></button>';}).join("");
 }
-function resourceID(s,i){return s.id+":"+i;}
+function resourceID(s,i){return s.id+":"+(s.resources[i][2]??i);}
+function resourceLocation(id){
+ const [stageId]=id.split(":");
+ const stage=stages.find(s=>s.id===stageId);
+ return [stage,stage.resources.findIndex((_,i)=>resourceID(stage,i)===id)];
+}
 function goal(s,i){let id=resourceID(s,i);return Object.hasOwn(state.target,id)?numeric(state.target[id]):s.resources[i][1];}
 function stock(s,i){return numeric(state.stock[resourceID(s,i)]);}
 function resourceHTML(s,i){
@@ -79,7 +84,8 @@ function switchView(view,scroll=true){
 function openStage(id,scroll=true){state.stage=id;query="";$("#search").value="";filter="all";$$(".filter").forEach(e=>e.classList.toggle("active",e.dataset.filter==="all"));renderStats();switchView("roadmap",scroll);if(scroll)requestAnimationFrame(()=>{$(".stage-nav.current")?.scrollIntoView({block:"nearest",inline:"nearest",behavior:"smooth"});});}
 function rerenderVisible(){renderStats();if(state.view==="roadmap")renderStage();if(state.view==="stock")renderStock();if(state.view==="calc")renderCalc();}
 function syncResource(el){
- const id=el.closest("[data-resource]").dataset.resource,[sid,idx]=id.split(":");const s=stages.find(x=>x.id===sid),i=Number(idx),n=stock(s,i),g=goal(s,i),card=el.closest("[data-resource]");
+ const card=el.closest("[data-resource]");
+ const [s,i]=resourceLocation(card.dataset.resource),n=stock(s,i),g=goal(s,i);
  card.classList.toggle("ready",n>=g);card.querySelector(".progressbar span").style.width=(g?Math.min(n/g*100,100):100)+"%";card.querySelector(".resource-status").textContent=n>=g?"Цель достигнута":"Осталось "+(g-n).toLocaleString("ru-RU");card.querySelector("[data-fill]").textContent=n>=g?"✓ Готово":"+ Всё";
 }
 document.addEventListener("click",e=>{
@@ -87,7 +93,12 @@ document.addEventListener("click",e=>{
  if(b.dataset.view){switchView(b.dataset.view);return;}
  if(b.dataset.stage){openStage(b.dataset.stage);return;}
  if(b.dataset.filter){filter=b.dataset.filter;$$(".filter").forEach(el=>el.classList.toggle("active",el===b));renderStage();return;}
- if(b.dataset.fill){let id=b.dataset.fill,[sid,i]=id.split(":"),s=stages.find(x=>x.id===sid);state.stock[id]=Math.max(stock(s,Number(i)),goal(s,Number(i)));save();if(state.view==="stock")renderStock();else renderStage();}
+ if(b.dataset.fill){
+  const id=b.dataset.fill,[s,i]=resourceLocation(id);
+  state.stock[id]=Math.max(stock(s,i),goal(s,i));
+  save();
+  if(state.view==="stock")renderStock();else renderStage();
+ }
 });
 document.addEventListener("input",e=>{
  const el=e.target;
@@ -118,5 +129,5 @@ if(regular){
  cards[1].querySelector("dl").innerHTML='<dt><code>/kit</code></dt><dd>Доступные наборы и время до следующей выдачи.</dd><dt><code>/kit GoldRes</code></dt><dd>Ежедневные Gold-ресурсы.</dd><dt><code>/feed</code> · <code>/heal</code></dt><dd>Восстановить голод и здоровье.</dd><dt><code>/workbench</code> · <code>/enderchest</code></dt><dd>Виртуальные верстак и эндер-сундук.</dd><dt><code>/pvp</code></dt><dd>Переключение PvP с исключениями по зонам.</dd><dt><code>R / U</code> в NEI</dt><dd>Рецепт / способы применения предмета.</dd>';
  cards[1].querySelector("a").href="https://mcskill.net/servers/hitech1/commands";
  cards[2].innerHTML='<h3>Особенности обычного HiTech</h3><ul><li>Industrial Craft 2 Experimental, металлоформовочные механизмы и изменённая цепочка материи.</li><li>Реалмы: собственные защищённые миры. Рекомендую равнину для завода.</li><li>Авторский AE2 с поддержкой жидкостей, современным автокрафтом и МЭ контроллером (уточняй текущие каналы).</li><li>Один со-процессор — одна параллельная операция; добавлены собственные механизмы и мультиблоки.</li><li>В Gold нет китов quant и AE2; есть UltraTools, GoldRes, Jetpack, Nano и Ultranano.</li></ul>';
- cards[3].innerHTML='<h3>Источники обычного HiTech</h3><ul class="source-list"><li><a href="https://mcskill.net/servers/hitech1" target="_blank" rel="noopener">Описание, реалмы и список модов</a></li><li><a href="https://mcskill.net/shop/servers/26/kits" target="_blank" rel="noopener">Актуальные наборы</a></li><li><a href="https://page.mcskill.net/hitech1710/hitech-winter-2027.html" target="_blank" rel="noopener">Зимнее обновление 2026/27</a></li><li><a href="https://page.mcskill.net/hitech1710/hitech-autumn-2026.html" target="_blank" rel="noopener">Изменения AE2, материи и китов</a></li><li><a href="https://mcskill.net/guides/servers/hitech-1-7-10" target="_blank" rel="noopener">Гайды обычного HiTech</a></li></ul><p>Вайп: 16.12.2026. Резервы ориентировочные, точные рецепты проверяй в игре.</p>';
+ cards[3].innerHTML='<h3>Источники обычного HiTech</h3><ul class="source-list"><li><a href="https://mcskill.net/servers/hitech1" target="_blank" rel="noopener">Описание, реалмы и список модов</a></li><li><a href="https://mcskill.net/shop/servers/26/kits" target="_blank" rel="noopener">Актуальные наборы</a></li><li><a href="https://page.mcskill.net/hitech1710/hitech-winter-2027.html" target="_blank" rel="noopener">Зимнее обновление 2026/27</a></li><li><a href="https://page.mcskill.net/hitech1710/hitech-autumn-2026.html" target="_blank" rel="noopener">Изменения AE2, материи и китов</a></li><li><a href="https://mcskill.net/guides/182027-gayd-dlya-novichkov-s-chego-nachat-chto-i-kak-delat-l-hitechcraft-1-7-10" target="_blank" rel="noopener">MCSkill — стартовая энергетика и подключение ветряка</a></li><li><a href="https://mcskill.net/guides/203505-gayd-gayd-na-novye-vetrogeneratory" target="_blank" rel="noopener">MCSkill — серверные ветрогенераторы и роторы</a></li><li><a href="https://wiki.industrial-craft.net/index.php?title=Kinetic_Wind_Generator" target="_blank" rel="noopener">Вики IC2 — размещение и роторы кинетического ветряка</a></li><li><a href="https://mcskill.net/guides/servers/hitech-1-7-10" target="_blank" rel="noopener">Гайды обычного HiTech</a></li></ul><p>Вайп: 16.12.2026. Резервы ориентировочные, точные рецепты проверяй в игре.</p>';
 }
